@@ -3,7 +3,6 @@ import { View, TextInput, Image, Button, KeyboardAvoidingView, Platform, ScrollV
 import { CameraView, useCameraPermissions } from "expo-camera";
 import * as Location from "expo-location";
 import * as FileSystem from "expo-file-system/legacy";
-import { classifyImage } from "../services/aiService";
 import { savePhotoToCloudinary } from "../services/cloudinaryPhotoService";
 import { AuthContext } from "../context/AuthContext";
 
@@ -13,14 +12,18 @@ export default function CameraScreen({ navigation }) {
   const [note, setNote] = useState("");
   const [coords, setCoords] = useState(null);
   const [loading, setLoading] = useState(false);
+  const [isCapturing, setIsCapturing] = useState(false);
   const [facing, setFacing] = useState("back");
   const [permission, requestPermission] = useCameraPermissions();
   const cameraRef = useRef(null);
+  const mountedRef = useRef(true);
 
   useEffect(() => {
+    mountedRef.current = true;
     (async () => {
       await Location.requestForegroundPermissionsAsync();
     })();
+    return () => { mountedRef.current = false; };
   }, []);
 
   if (!permission) return <View />;
@@ -34,9 +37,11 @@ export default function CameraScreen({ navigation }) {
   }
 
   const takePhoto = async () => {
+    if (isCapturing) return;
+    setIsCapturing(true);
     try {
       if (cameraRef.current) {
-        const photo = await cameraRef.current.takePictureAsync({
+        const shot = await cameraRef.current.takePictureAsync({
           quality: 0.8,
           base64: true,
           skipProcessing: false,
@@ -46,13 +51,14 @@ export default function CameraScreen({ navigation }) {
         const fileName = `photo_${Date.now()}.jpg`;
         const targetUri = `${FileSystem.cacheDirectory}${fileName}`;
 
-        await FileSystem.writeAsStringAsync(targetUri, photo.base64, {
+        await FileSystem.writeAsStringAsync(targetUri, shot.base64, {
           encoding: FileSystem.EncodingType.Base64,
         });
 
         const fileInfo = await FileSystem.getInfoAsync(targetUri);
+        if (!mountedRef.current) return; // component unmounted, abort state updates
         if (fileInfo.exists) {
-          setPhoto({ uri: targetUri, fileName, width: photo.width, height: photo.height });
+          setPhoto({ uri: targetUri, fileName, width: shot.width, height: shot.height });
           setCoords(loc.coords);
         } else {
           throw new Error("Failed to create local file");
@@ -60,7 +66,9 @@ export default function CameraScreen({ navigation }) {
       }
     } catch (error) {
       console.error("Camera error:", error);
-      alert("Lỗi chụp ảnh: " + error.message);
+      alert("Lỗi chụp ảnh: " + (error?.message || String(error)));
+    } finally {
+      if (mountedRef.current) setIsCapturing(false);
     }
   };
 
@@ -69,25 +77,24 @@ export default function CameraScreen({ navigation }) {
     setLoading(true);
 
     try {
-      // Upload to Cloudinary and save metadata
-      const labels = await classifyImage(photo.uri);
-      await savePhotoToCloudinary({ uri: photo.uri, coords, note, labels }, user.id);
+      const isSelfie = facing === "front";
+      const created = await savePhotoToCloudinary({ uri: photo.uri, coords, note, labels: [], isSelfie, source: "camera" }, user.id);
 
-      // 4️⃣ Xoá file tạm
       try {
         await FileSystem.deleteAsync(photo.uri, { idempotent: true });
       } catch (cleanupError) {
         console.warn("Cleanup error:", cleanupError);
       }
 
+      if (!mountedRef.current) return;
       setLoading(false);
       setPhoto(null);
       setNote("");
-      navigation.navigate("Timeline");
+      navigation.navigate("Timeline", { screen: "Detail", params: { photo: created } });
     } catch (error) {
-      setLoading(false);
+      if (mountedRef.current) setLoading(false);
       console.error("Save error:", error);
-      alert("Lỗi lưu ảnh: " + error.message);
+      alert("Lỗi lưu ảnh: " + (error?.message || String(error)));
     }
   };
 
@@ -97,11 +104,11 @@ export default function CameraScreen({ navigation }) {
         <View style={{ flex: 1 }}>
           <CameraView style={styles.camera} facing={facing} ref={cameraRef} />
           <View style={styles.buttonContainer}>
-            <TouchableOpacity style={styles.button} onPress={() => setFacing((cur) => (cur === "back" ? "front" : "back"))}>
+            <TouchableOpacity style={styles.button} onPress={() => setFacing((cur) => (cur === "back" ? "front" : "back"))} disabled={isCapturing}>
               <Text style={styles.text}>🔄 Đổi camera</Text>
             </TouchableOpacity>
-            <TouchableOpacity style={styles.captureButton} onPress={takePhoto}>
-              <Text style={styles.captureText}>📸</Text>
+            <TouchableOpacity style={[styles.captureButton, isCapturing && { opacity: 0.6 }]} onPress={takePhoto} disabled={isCapturing}>
+              <Text style={styles.captureText}>{isCapturing ? "⏳" : "📸"}</Text>
             </TouchableOpacity>
           </View>
         </View>

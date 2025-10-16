@@ -24,6 +24,9 @@
     },
     "web": {
       "favicon": "./assets/favicon.png"
+    },
+    "extra": {
+      "HUGGINGFACE_API_KEY": "***REMOVED***"
     }
   }
 }

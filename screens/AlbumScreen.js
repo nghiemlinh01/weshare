@@ -1,20 +1,28 @@
 import React, { useEffect, useState, useContext } from "react";
-import { View, Text, Image, ScrollView, TouchableOpacity, StyleSheet } from "react-native";
+import { View, Text, Image, ScrollView, TouchableOpacity, StyleSheet, useWindowDimensions } from "react-native";
 import { getAllPhotos } from "../services/cloudinaryPhotoService";
 import { AuthContext } from "../context/AuthContext";
 
-export default function AlbumScreen({ navigation }) {
+export default function AlbumScreen({ route, navigation }) {
   const { user } = useContext(AuthContext);
   const [photos, setPhotos] = useState([]);
+  const ownerId = route?.params?.userId || user?.id;
+  const { width } = useWindowDimensions();
+  const column = width >= 720 ? 3 : width >= 480 ? 3 : 2;
+  const itemSize = Math.floor((width - 24 - (column - 1) * 8) / column);
 
   useEffect(() => {
     (async () => {
-      if (user) {
-        const data = await getAllPhotos(user.id);
+      if (ownerId) {
+        const data = await getAllPhotos(ownerId);
         setPhotos(data);
       }
     })();
-  }, [user]);
+  }, [ownerId]);
+
+  const openDetail = (photo) => {
+    navigation.navigate("Timeline", { screen: "Detail", params: { photo } });
+  };
 
   const filterByLabel = (keyword) =>
     photos.filter((p) => {
@@ -22,32 +30,31 @@ export default function AlbumScreen({ navigation }) {
       return p.labels.some((label) => label.toLowerCase().includes(keyword.toLowerCase()));
     });
 
-  const renderSection = (title, keyword) => (
-    <View style={{ marginVertical: 10 }}>
+  const renderSection = (title, items) => (
+    <View style={styles.section}>
       <Text style={styles.sectionTitle}>{title}</Text>
-      <ScrollView horizontal>
-        {filterByLabel(keyword).map((p) => (
-          <TouchableOpacity key={p.id} onPress={() => navigation.navigate("Detail", { photo: p })}>
-            <Image source={{ uri: p.uri }} style={styles.albumImage} />
+      <View style={styles.grid}>
+        {items.map((p) => (
+          <TouchableOpacity key={p.id} onPress={() => openDetail(p)}>
+            <Image source={{ uri: p.uri }} style={{ width: itemSize, height: itemSize, borderRadius: 10 }} />
           </TouchableOpacity>
         ))}
-      </ScrollView>
+      </View>
     </View>
   );
 
   return (
-    <ScrollView style={{ flex: 1, padding: 10 }}>
-      {renderSection("🧍 Ảnh Người", "person")}
-      {renderSection("🐶 Ảnh Vật / Động vật", "animal")}
-      {renderSection("🌄 Ảnh Phong Cảnh", "outdoor")}
-      {renderSection("🌀 Khác", "unknown")}
+    <ScrollView style={{ flex: 1, padding: 12 }}>
+      {renderSection("Gần đây", [...photos].reverse().slice(0, 12))}
+      {renderSection("Chủ đề: unknown", filterByLabel("unknown"))}
     </ScrollView>
   );
 }
 
 const styles = StyleSheet.create({
-  sectionTitle: { fontWeight: "bold", fontSize: 16, marginVertical: 5 },
-  albumImage: { width: 120, height: 120, marginRight: 10, borderRadius: 10 },
+  section: { marginBottom: 16 },
+  sectionTitle: { fontSize: 18, fontWeight: "bold", marginBottom: 8 },
+  grid: { flexDirection: "row", flexWrap: "wrap", gap: 8 },
 });
 
 

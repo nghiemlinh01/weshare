@@ -63,3 +63,14 @@ export async function getAllUsers() {
   const usersData = await AsyncStorage.getItem(USERS_KEY);
   return usersData ? JSON.parse(usersData) : [];
 }
+
+export async function getUserByEmail(email) {
+  const users = await getAllUsers();
+  return users.find(u => u.email.toLowerCase() === String(email).toLowerCase());
+}
+
+export async function findUsersByEmailContains(query) {
+  const q = String(query).toLowerCase();
+  const users = await getAllUsers();
+  return users.filter(u => u.email.toLowerCase().includes(q));
+}
