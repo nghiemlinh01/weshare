@@ -3,10 +3,8 @@ module.exports = function (api) {
   return {
     presets: ["babel-preset-expo"],
     plugins: [
-      // Keep Reanimated plugin last
+      // ⚠️ Reanimated plugin phải để cuối cùng
       "react-native-reanimated/plugin",
     ],
   };
 };
-
-
