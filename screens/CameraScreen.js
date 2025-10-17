@@ -1,173 +1,304 @@
-import React, { useEffect, useState, useRef, useContext } from "react";
-import { View, TextInput, Image, Button, KeyboardAvoidingView, Platform, ScrollView, StyleSheet, TouchableOpacity, Text } from "react-native";
-import { CameraView, useCameraPermissions } from "expo-camera";
-import * as Location from "expo-location";
-import * as FileSystem from "expo-file-system/legacy";
-import { savePhotoToCloudinary } from "../services/cloudinaryPhotoService";
+// Complete Camera Screen with photo capture and upload
+import React, { useState, useRef, useContext } from "react";
+import {
+  View,
+  Text,
+  StyleSheet,
+  TouchableOpacity,
+  Alert,
+  Image,
+  Dimensions,
+  SafeAreaView
+} from "react-native";
+import { Camera } from "expo-camera";
+import * as ImagePicker from "expo-image-picker";
+import { Ionicons } from "@expo/vector-icons";
 import { AuthContext } from "../context/AuthContext";
+import { PhotoContext } from "../context/PhotoContext";
+import { LocationContext } from "../context/LocationContext";
+import { useTheme } from "../context/ThemeContext";
+import Loading from "../components/Loading";
 
-export default function CameraScreen({ navigation }) {
+const { width, height } = Dimensions.get("window");
+
+export default function CameraScreen() {
   const { user } = useContext(AuthContext);
-  const [photo, setPhoto] = useState(null);
-  const [note, setNote] = useState("");
-  const [coords, setCoords] = useState(null);
-  const [loading, setLoading] = useState(false);
+  const { addPhoto, loading: photoLoading } = useContext(PhotoContext);
+  const { getCurrentLocation, currentLocation } = useContext(LocationContext);
+  const { theme } = useTheme();
+  
+  const [hasPermission, setHasPermission] = useState(null);
+  const [cameraType, setCameraType] = useState(Camera.Constants.Type.back);
+  const [capturedImage, setCapturedImage] = useState(null);
   const [isCapturing, setIsCapturing] = useState(false);
-  const [facing, setFacing] = useState("back");
-  const [permission, requestPermission] = useCameraPermissions();
   const cameraRef = useRef(null);
-  const mountedRef = useRef(true);
 
-  useEffect(() => {
-    mountedRef.current = true;
+  React.useEffect(() => {
     (async () => {
-      await Location.requestForegroundPermissionsAsync();
+      const { status } = await Camera.requestCameraPermissionsAsync();
+      setHasPermission(status === "granted");
     })();
-    return () => { mountedRef.current = false; };
   }, []);
 
-  if (!permission) return <View />;
-  if (!permission.granted) {
+  const takePicture = async () => {
+    if (cameraRef.current && !isCapturing) {
+      try {
+        setIsCapturing(true);
+        const photo = await cameraRef.current.takePictureAsync({
+          quality: 0.8,
+          base64: false,
+          exif: true,
+        });
+        
+        setCapturedImage(photo);
+      } catch (error) {
+        console.error("Error taking picture:", error);
+        Alert.alert("Lỗi", "Không thể chụp ảnh");
+      } finally {
+        setIsCapturing(false);
+      }
+    }
+  };
+
+  const pickImageFromGallery = async () => {
+    try {
+      const result = await ImagePicker.launchImageLibraryAsync({
+        mediaTypes: ImagePicker.MediaTypeOptions.Images,
+        allowsEditing: true,
+        aspect: [4, 3],
+        quality: 0.8,
+      });
+
+      if (!result.canceled) {
+        setCapturedImage(result.assets[0]);
+      }
+    } catch (error) {
+      console.error("Error picking image:", error);
+      Alert.alert("Lỗi", "Không thể chọn ảnh từ thư viện");
+    }
+  };
+
+  const savePhoto = async () => {
+    if (!capturedImage || !user) return;
+
+    try {
+      // Get current location if available
+      let location = currentLocation;
+      if (!location) {
+        location = await getCurrentLocation();
+      }
+
+      const photoData = {
+        uri: capturedImage.uri,
+        userId: user.uid,
+        location: location,
+        timestamp: new Date().toISOString(),
+      };
+
+      await addPhoto(photoData);
+      setCapturedImage(null);
+      Alert.alert("Thành công", "Ảnh đã được lưu!");
+    } catch (error) {
+      console.error("Error saving photo:", error);
+      Alert.alert("Lỗi", "Không thể lưu ảnh");
+    }
+  };
+
+  const retakePhoto = () => {
+    setCapturedImage(null);
+  };
+
+  if (hasPermission === null) {
     return (
-      <View style={styles.container}>
-        <Text style={{ textAlign: "center" }}>Cần quyền truy cập camera</Text>
-        <Button onPress={requestPermission} title="Cấp quyền" />
+      <View style={[styles.container, { backgroundColor: theme.colors.background }]}>
+        <Text style={[styles.text, { color: theme.colors.text }]}>Đang yêu cầu quyền truy cập camera...</Text>
       </View>
     );
   }
 
-  const takePhoto = async () => {
-    if (isCapturing) return;
-    setIsCapturing(true);
-    try {
-      if (cameraRef.current) {
-        const shot = await cameraRef.current.takePictureAsync({
-          quality: 0.8,
-          base64: true,
-          skipProcessing: false,
-        });
+  if (hasPermission === false) {
+    return (
+      <View style={[styles.container, { backgroundColor: theme.colors.background }]}>
+        <Text style={[styles.text, { color: theme.colors.text }]}>Không có quyền truy cập camera</Text>
+        <TouchableOpacity
+          style={[styles.button, { backgroundColor: theme.colors.primary }]}
+          onPress={pickImageFromGallery}
+        >
+          <Text style={styles.buttonText}>Chọn từ thư viện</Text>
+        </TouchableOpacity>
+      </View>
+    );
+  }
 
-        const loc = await Location.getCurrentPositionAsync({});
-        const fileName = `photo_${Date.now()}.jpg`;
-        const targetUri = `${FileSystem.cacheDirectory}${fileName}`;
-
-        await FileSystem.writeAsStringAsync(targetUri, shot.base64, {
-          encoding: FileSystem.EncodingType.Base64,
-        });
-
-        const fileInfo = await FileSystem.getInfoAsync(targetUri);
-        if (!mountedRef.current) return; // component unmounted, abort state updates
-        if (fileInfo.exists) {
-          setPhoto({ uri: targetUri, fileName, width: shot.width, height: shot.height });
-          setCoords(loc.coords);
-        } else {
-          throw new Error("Failed to create local file");
-        }
-      }
-    } catch (error) {
-      console.error("Camera error:", error);
-      alert("Lỗi chụp ảnh: " + (error?.message || String(error)));
-    } finally {
-      if (mountedRef.current) setIsCapturing(false);
-    }
-  };
-
-  const onSave = async () => {
-    if (!photo || !coords) return alert("Chụp ảnh trước đã 😅");
-    setLoading(true);
-
-    try {
-      const isSelfie = facing === "front";
-      const created = await savePhotoToCloudinary({ uri: photo.uri, coords, note, labels: [], isSelfie, source: "camera" }, user.id);
-
-      try {
-        await FileSystem.deleteAsync(photo.uri, { idempotent: true });
-      } catch (cleanupError) {
-        console.warn("Cleanup error:", cleanupError);
-      }
-
-      if (!mountedRef.current) return;
-      setLoading(false);
-      setPhoto(null);
-      setNote("");
-      navigation.navigate("Timeline", { screen: "Detail", params: { photo: created } });
-    } catch (error) {
-      if (mountedRef.current) setLoading(false);
-      console.error("Save error:", error);
-      alert("Lỗi lưu ảnh: " + (error?.message || String(error)));
-    }
-  };
-
-  return (
-    <KeyboardAvoidingView behavior={Platform.OS === "ios" ? "padding" : "height"} style={{ flex: 1 }}>
-      {!photo ? (
-        <View style={{ flex: 1 }}>
-          <CameraView style={styles.camera} facing={facing} ref={cameraRef} />
-          <View style={styles.buttonContainer}>
-            <TouchableOpacity style={styles.button} onPress={() => setFacing((cur) => (cur === "back" ? "front" : "back"))} disabled={isCapturing}>
-              <Text style={styles.text}>🔄 Đổi camera</Text>
+  if (capturedImage) {
+    return (
+      <SafeAreaView style={[styles.container, { backgroundColor: theme.colors.background }]}>
+        <View style={styles.previewContainer}>
+          <Image source={{ uri: capturedImage.uri }} style={styles.previewImage} />
+          
+          <View style={styles.previewControls}>
+            <TouchableOpacity
+              style={[styles.controlButton, { backgroundColor: theme.colors.error }]}
+              onPress={retakePhoto}
+            >
+              <Ionicons name="refresh" size={24} color="white" />
+              <Text style={styles.controlButtonText}>Chụp lại</Text>
             </TouchableOpacity>
-            <TouchableOpacity style={[styles.captureButton, isCapturing && { opacity: 0.6 }]} onPress={takePhoto} disabled={isCapturing}>
-              <Text style={styles.captureText}>{isCapturing ? "⏳" : "📸"}</Text>
+            
+            <TouchableOpacity
+              style={[styles.controlButton, { backgroundColor: theme.colors.success }]}
+              onPress={savePhoto}
+              disabled={photoLoading}
+            >
+              {photoLoading ? (
+                <Loading size="small" />
+              ) : (
+                <>
+                  <Ionicons name="checkmark" size={24} color="white" />
+                  <Text style={styles.controlButtonText}>Lưu</Text>
+                </>
+              )}
             </TouchableOpacity>
           </View>
         </View>
-      ) : (
-        <ScrollView contentContainerStyle={styles.container}>
-          <Image source={{ uri: photo.uri }} style={styles.preview} />
-          <TextInput
-            style={styles.noteInput}
-            placeholder="✏️ Viết ghi chú..."
-            value={note}
-            onChangeText={setNote}
-            onSubmitEditing={onSave}
-          />
-          <View style={styles.buttonRow}>
-            <Button title="🔄 Chụp lại" onPress={() => setPhoto(null)} />
-            <Button title={loading ? "⏳ Đang lưu..." : "💾 Lưu ảnh"} onPress={onSave} />
-          </View>
-        </ScrollView>
-      )}
-    </KeyboardAvoidingView>
+      </SafeAreaView>
+    );
+  }
+
+  return (
+    <SafeAreaView style={styles.container}>
+      <Camera
+        style={styles.camera}
+        type={cameraType}
+        ref={cameraRef}
+        ratio="4:3"
+      >
+        <View style={styles.cameraControls}>
+          <TouchableOpacity
+            style={styles.galleryButton}
+            onPress={pickImageFromGallery}
+          >
+            <Ionicons name="images" size={30} color="white" />
+          </TouchableOpacity>
+          
+          <TouchableOpacity
+            style={[styles.captureButton, { opacity: isCapturing ? 0.5 : 1 }]}
+            onPress={takePicture}
+            disabled={isCapturing}
+          >
+            <View style={styles.captureButtonInner} />
+          </TouchableOpacity>
+          
+          <TouchableOpacity
+            style={styles.flipButton}
+            onPress={() => {
+              setCameraType(
+                cameraType === Camera.Constants.Type.back
+                  ? Camera.Constants.Type.front
+                  : Camera.Constants.Type.back
+              );
+            }}
+          >
+            <Ionicons name="camera-reverse" size={30} color="white" />
+          </TouchableOpacity>
+        </View>
+      </Camera>
+    </SafeAreaView>
   );
 }
 
 const styles = StyleSheet.create({
-  container: { flexGrow: 1, justifyContent: "center", alignItems: "center" },
-  camera: { flex: 1 },
-  buttonContainer: {
+  container: {
+    flex: 1,
+  },
+  camera: {
+    flex: 1,
+  },
+  cameraControls: {
     position: "absolute",
-    bottom: 0,
+    bottom: 50,
     left: 0,
     right: 0,
     flexDirection: "row",
-    backgroundColor: "transparent",
-    padding: 64,
-    justifyContent: "space-between",
-    alignItems: "flex-end",
+    justifyContent: "space-around",
+    alignItems: "center",
+  },
+  galleryButton: {
+    width: 60,
+    height: 60,
+    borderRadius: 30,
+    backgroundColor: "rgba(0,0,0,0.5)",
+    justifyContent: "center",
+    alignItems: "center",
+  },
+  captureButton: {
+    width: 80,
+    height: 80,
+    borderRadius: 40,
+    backgroundColor: "white",
+    justifyContent: "center",
+    alignItems: "center",
+  },
+  captureButtonInner: {
+    width: 60,
+    height: 60,
+    borderRadius: 30,
+    backgroundColor: "white",
+    borderWidth: 3,
+    borderColor: "#007AFF",
+  },
+  flipButton: {
+    width: 60,
+    height: 60,
+    borderRadius: 30,
+    backgroundColor: "rgba(0,0,0,0.5)",
+    justifyContent: "center",
+    alignItems: "center",
+  },
+  previewContainer: {
+    flex: 1,
+    justifyContent: "center",
+    alignItems: "center",
+  },
+  previewImage: {
+    width: width * 0.9,
+    height: height * 0.6,
+    borderRadius: 10,
+  },
+  previewControls: {
+    flexDirection: "row",
+    justifyContent: "space-around",
+    width: "100%",
+    marginTop: 30,
+    paddingHorizontal: 50,
+  },
+  controlButton: {
+    flexDirection: "row",
+    alignItems: "center",
+    paddingHorizontal: 20,
+    paddingVertical: 12,
+    borderRadius: 25,
+  },
+  controlButtonText: {
+    color: "white",
+    marginLeft: 8,
+    fontSize: 16,
+    fontWeight: "600",
+  },
+  text: {
+    fontSize: 18,
+    textAlign: "center",
+    marginBottom: 20,
   },
   button: {
-    backgroundColor: "rgba(0,0,0,0.5)",
-    padding: 10,
-    borderRadius: 5,
-  },
-  text: { fontSize: 16, color: "white" },
-  captureButton: {
-    backgroundColor: "rgba(0,0,0,0.5)",
-    padding: 20,
-    borderRadius: 50,
+    paddingHorizontal: 20,
+    paddingVertical: 12,
+    borderRadius: 25,
     alignSelf: "center",
   },
-  captureText: { fontSize: 24, color: "white" },
-  preview: { width: "90%", height: 400, borderRadius: 10, marginBottom: 10 },
-  noteInput: {
-    borderColor: "#aaa",
-    borderWidth: 1,
-    width: "90%",
-    borderRadius: 8,
-    padding: 10,
-    marginBottom: 10,
-    backgroundColor: "#fff",
+  buttonText: {
+    color: "white",
+    fontSize: 16,
+    fontWeight: "600",
   },
-  buttonRow: { flexDirection: "row", justifyContent: "space-around", width: "90%" },
 });
