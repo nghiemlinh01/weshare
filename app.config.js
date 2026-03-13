@@ -4,8 +4,9 @@
 module.exports = ({ config }) => {
   return {
     ...config,
-    name: "ngu",
-    slug: "snack-9cbf59d1-ba35-4d79-a4e8-6bcd3c587c1b",
+    name: "WeShare",
+    slug: "weshare",
+    owner: "admina2",
     version: "1.0.0",
     orientation: "portrait",
     icon: "./assets/icon.png",
@@ -17,9 +18,14 @@ module.exports = ({ config }) => {
       backgroundColor: "#ffffff",
     },
     ios: {
+      bundleIdentifier: "com.mma.photoapp",
       supportsTablet: true,
+      config: {
+        usesNonExemptEncryption: false
+      }
     },
     android: {
+      package: "com.mma.photoapp",
       adaptiveIcon: {
         foregroundImage: "./assets/adaptive-icon.png",
         backgroundColor: "#ffffff",
@@ -29,10 +35,29 @@ module.exports = ({ config }) => {
     web: {
       favicon: "./assets/favicon.png",
     },
+    plugins: [
+      [
+        "expo-notifications",
+        {
+          icon: "./assets/icon.png",
+          color: "#ffffff"
+        }
+      ],
+      [
+        "expo-location",
+        {
+          locationAlwaysAndWhenInUsePermission: "This app uses location to tag photos with their location."
+        }
+      ]
+    ],
     extra: {
+      eas: {
+        projectId: "2329bd9a-1ab3-4422-8108-d5aa71e94b50"
+      },
       HUGGINGFACE_API_KEY: process.env.HUGGINGFACE_API_KEY,
       CLOUDINARY_CLOUD_NAME: process.env.CLOUDINARY_CLOUD_NAME,
-      CLOUDINARY_UPLOAD_PRESET: process.env.CLOUDINARY_UPLOAD_PRESET,
+      CLOUDINARY_UPLOAD_PRESET: process.env.CLOUDINARY_UPLOAD_PRESET ,
+      // GEMINI removed
     },
   };
 };

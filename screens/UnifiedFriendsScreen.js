@@ -1,4 +1,3 @@
-// Complete Friends System with unified friends management
 import React, { useState, useEffect, useContext } from "react";
 import {
   View,
@@ -7,83 +6,55 @@ import {
   FlatList,
   TouchableOpacity,
   Image,
-  TextInput,
   Alert,
   RefreshControl
 } from "react-native";
 import { Ionicons } from "@expo/vector-icons";
 import { AuthContext } from "../context/AuthContext";
-import { useTheme } from "../context/ThemeContext";
-import { getFriends, addFriend, removeFriend, searchUsers } from "../services/friendService";
-import Loading from "../components/Loading";
-import EmptyState from "../components/EmptyState";
+import { getFriends, removeFriend, getPendingRequestsDetailed, acceptFriendRequest, declineFriendRequest } from "../services/friendService";
 
 export default function UnifiedFriendsScreen({ navigation }) {
   const { user } = useContext(AuthContext);
-  const { theme } = useTheme();
-  
   const [friends, setFriends] = useState([]);
-  const [searchResults, setSearchResults] = useState([]);
-  const [loading, setLoading] = useState(false);
+  const [friendRequests, setFriendRequests] = useState([]);
   const [refreshing, setRefreshing] = useState(false);
-  const [searchQuery, setSearchQuery] = useState("");
-  const [activeTab, setActiveTab] = useState("friends"); // "friends" or "search"
+  const [activeTab, setActiveTab] = useState("friends");
 
   useEffect(() => {
     loadFriends();
   }, []);
 
-  const loadFriends = async () => {
+  useEffect(() => {
+    const unsubscribe = navigation.addListener('focus', () => {
+      loadFriends(true); // Force refresh when screen comes into focus
+    });
+    return unsubscribe;
+  }, [navigation]);
+
+  const loadFriends = async (forceRefresh = false) => {
     if (!user) return;
-    
     try {
-      setLoading(true);
-      const friendsList = await getFriends(user.uid);
+      const [friendsList, requestsList] = await Promise.all([
+        getFriends(user.uid, forceRefresh),
+        getPendingRequestsDetailed(user.uid, forceRefresh)
+      ]);
       setFriends(friendsList);
+      setFriendRequests(requestsList);
     } catch (error) {
       console.error("Error loading friends:", error);
-      Alert.alert("Lỗi", "Không thể tải danh sách bạn bè");
-    } finally {
-      setLoading(false);
     }
   };
 
   const onRefresh = async () => {
     setRefreshing(true);
-    await loadFriends();
+    await loadFriends(true); // Force refresh on pull-to-refresh
     setRefreshing(false);
-  };
-
-  const handleSearch = async (query) => {
-    if (!query.trim()) {
-      setSearchResults([]);
-      return;
-    }
-
-    try {
-      const results = await searchUsers(query, user.uid);
-      setSearchResults(results);
-    } catch (error) {
-      console.error("Error searching users:", error);
-      Alert.alert("Lỗi", "Không thể tìm kiếm người dùng");
-    }
-  };
-
-  const handleAddFriend = async (friendId) => {
-    try {
-      await addFriend(user.uid, friendId);
-      Alert.alert("Thành công", "Đã gửi lời mời kết bạn!");
-      loadFriends();
-    } catch (error) {
-      console.error("Error adding friend:", error);
-      Alert.alert("Lỗi", "Không thể gửi lời mời kết bạn");
-    }
   };
 
   const handleRemoveFriend = async (friendId) => {
     Alert.alert(
       "Xóa bạn bè",
-      "Bạn có chắc muốn xóa người này khỏi danh sách bạn bè?",
+      "Bạn có chắc muốn xóa bạn này?",
       [
         { text: "Hủy", style: "cancel" },
         {
@@ -92,7 +63,9 @@ export default function UnifiedFriendsScreen({ navigation }) {
           onPress: async () => {
             try {
               await removeFriend(user.uid, friendId);
-              loadFriends();
+              // Force refresh to get latest data
+              await loadFriends(true);
+              Alert.alert("Thành công", "Đã xóa khỏi danh sách bạn bè");
             } catch (error) {
               console.error("Error removing friend:", error);
               Alert.alert("Lỗi", "Không thể xóa bạn bè");
@@ -103,162 +76,147 @@ export default function UnifiedFriendsScreen({ navigation }) {
     );
   };
 
+  const handleAcceptRequest = async (friendId) => {
+    try {
+      await acceptFriendRequest(friendId, user.uid);
+      // Force refresh to get latest data
+      await loadFriends(true);
+      Alert.alert("Thành công", "Đã chấp nhận lời mời kết bạn!");
+    } catch (error) {
+      console.error("Error accepting request:", error);
+      Alert.alert("Lỗi", "Không thể chấp nhận lời mời");
+    }
+  };
+
+  const handleDeclineRequest = async (friendId) => {
+    Alert.alert(
+      "Từ chối lời mời",
+      "Bạn có chắc muốn từ chối lời mời kết bạn?",
+      [
+        { text: "Hủy", style: "cancel" },
+        {
+          text: "Từ chối",
+          style: "destructive",
+          onPress: async () => {
+            try {
+              await declineFriendRequest(friendId, user.uid);
+              // Force refresh to get latest data
+              await loadFriends(true);
+              Alert.alert("Đã từ chối", "Đã từ chối lời mời kết bạn");
+            } catch (error) {
+              console.error("Error declining request:", error);
+              Alert.alert("Lỗi", "Không thể từ chối lời mời");
+            }
+          }
+        }
+      ]
+    );
+  };
+
   const renderFriend = ({ item: friend }) => (
     <TouchableOpacity
-      style={[styles.friendItem, { backgroundColor: theme.colors.card }]}
-      onPress={() => navigation.navigate("FriendProfile", { friend })}
-    >
+      style={styles.friendItem}
+      onPress={() => navigation.navigate("FriendProfile", { friend })}>
       <Image
-        source={{ 
-          uri: friend.avatar || "https://via.placeholder.com/50x50?text=U" 
-        }}
+        source={{ uri: friend.avatar || "https://via.placeholder.com/50" }}
         style={styles.avatar}
       />
-      
       <View style={styles.friendInfo}>
-        <Text style={[styles.friendName, { color: theme.colors.text }]}>
-          {friend.displayName || friend.email}
-        </Text>
-        <Text style={[styles.friendEmail, { color: theme.colors.textSecondary }]}>
-          {friend.email}
-        </Text>
-        {friend.lastSeen && (
-          <Text style={[styles.lastSeen, { color: theme.colors.textSecondary }]}>
-            Hoạt động: {new Date(friend.lastSeen).toLocaleDateString('vi-VN')}
-          </Text>
-        )}
+        <Text style={styles.friendName}>{friend.displayName || friend.email}</Text>
+        <Text style={styles.friendEmail}>{friend.email}</Text>
       </View>
-      
       <View style={styles.friendActions}>
         <TouchableOpacity
           style={styles.actionButton}
-          onPress={() => navigation.navigate("FriendAlbum", { friend })}
-        >
-          <Ionicons name="images" size={20} color={theme.colors.primary} />
+          onPress={() => navigation.navigate("FriendAlbum", { friend })}>
+          <Ionicons name="images" size={20} color="#ffcc00" />
         </TouchableOpacity>
-        
         <TouchableOpacity
           style={styles.actionButton}
-          onPress={() => handleRemoveFriend(friend.uid)}
-        >
-          <Ionicons name="trash" size={20} color={theme.colors.error} />
+          onPress={() => handleRemoveFriend(friend.uid)}>
+          <Ionicons name="trash" size={20} color="#ff3b30" />
         </TouchableOpacity>
       </View>
     </TouchableOpacity>
   );
 
-  const renderSearchResult = ({ item: user }) => (
-    <TouchableOpacity
-      style={[styles.friendItem, { backgroundColor: theme.colors.card }]}
-      onPress={() => navigation.navigate("FriendProfile", { friend: user })}
-    >
+  const renderFriendRequest = ({ item: request }) => (
+    <View style={styles.friendItem}>
       <Image
-        source={{ 
-          uri: user.avatar || "https://via.placeholder.com/50x50?text=U" 
-        }}
+        source={{ uri: request.avatar || "https://via.placeholder.com/50" }}
         style={styles.avatar}
       />
-      
       <View style={styles.friendInfo}>
-        <Text style={[styles.friendName, { color: theme.colors.text }]}>
-          {user.displayName || user.email}
-        </Text>
-        <Text style={[styles.friendEmail, { color: theme.colors.textSecondary }]}>
-          {user.email}
-        </Text>
+        <Text style={styles.friendName}>{request.displayName || request.email}</Text>
+        <Text style={styles.friendEmail}>{request.email}</Text>
+        <Text style={styles.requestTime}>Lời mời kết bạn</Text>
       </View>
-      
-      <TouchableOpacity
-        style={[styles.addButton, { backgroundColor: theme.colors.primary }]}
-        onPress={() => handleAddFriend(user.uid)}
-      >
-        <Ionicons name="person-add" size={20} color="white" />
-      </TouchableOpacity>
-    </TouchableOpacity>
-  );
-
-  const renderTabBar = () => (
-    <View style={[styles.tabBar, { backgroundColor: theme.colors.surface }]}>
-      <TouchableOpacity
-        style={[
-          styles.tab,
-          activeTab === "friends" && styles.activeTab,
-          activeTab === "friends" && { backgroundColor: theme.colors.primary }
-        ]}
-        onPress={() => setActiveTab("friends")}
-      >
-        <Text style={[
-          styles.tabText,
-          { color: activeTab === "friends" ? "white" : theme.colors.text }
-        ]}>
-          Bạn bè ({friends.length})
-        </Text>
-      </TouchableOpacity>
-      
-      <TouchableOpacity
-        style={[
-          styles.tab,
-          activeTab === "search" && styles.activeTab,
-          activeTab === "search" && { backgroundColor: theme.colors.primary }
-        ]}
-        onPress={() => setActiveTab("search")}
-      >
-        <Text style={[
-          styles.tabText,
-          { color: activeTab === "search" ? "white" : theme.colors.text }
-        ]}>
-          Tìm kiếm
-        </Text>
-      </TouchableOpacity>
+      <View style={styles.requestActions}>
+        <TouchableOpacity
+          style={styles.acceptButton}
+          onPress={() => handleAcceptRequest(request.uid)}>
+          <Ionicons name="checkmark" size={20} color="white" />
+        </TouchableOpacity>
+        <TouchableOpacity
+          style={styles.declineButton}
+          onPress={() => handleDeclineRequest(request.uid)}>
+          <Ionicons name="close" size={20} color="white" />
+        </TouchableOpacity>
+      </View>
     </View>
   );
-
-  const renderSearchBar = () => (
-    <View style={[styles.searchContainer, { backgroundColor: theme.colors.surface }]}>
-      <Ionicons name="search" size={20} color={theme.colors.textSecondary} />
-      <TextInput
-        style={[styles.searchInput, { color: theme.colors.text }]}
-        placeholder="Tìm kiếm người dùng..."
-        placeholderTextColor={theme.colors.textSecondary}
-        value={searchQuery}
-        onChangeText={(text) => {
-          setSearchQuery(text);
-          handleSearch(text);
-        }}
-      />
-    </View>
-  );
-
-  if (loading && friends.length === 0) {
-    return <Loading />;
-  }
 
   return (
-    <View style={[styles.container, { backgroundColor: theme.colors.background }]}>
-      {renderTabBar()}
-      
-      {activeTab === "search" && renderSearchBar()}
-      
+    <View style={styles.container}>
+      <View style={styles.header}>
+        <Text style={styles.headerTitle}>Bạn bè</Text>
+        <View style={styles.headerButtons}>
+          <TouchableOpacity 
+            style={styles.headerButton}
+            onPress={() => navigation.navigate('ChatList')}>
+            <Ionicons name="chatbubbles" size={24} color="#ffcc00" />
+          </TouchableOpacity>
+          <TouchableOpacity 
+            style={styles.headerButton}
+            onPress={() => navigation.navigate('SearchUsers')}>
+            <Ionicons name="search" size={24} color="#ffcc00" />
+          </TouchableOpacity>
+        </View>
+      </View>
+
+      <View style={styles.tabContainer}>
+        <TouchableOpacity
+          style={[styles.tab, activeTab === "friends" && styles.activeTab]}
+          onPress={() => setActiveTab("friends")}>
+          <Text style={[styles.tabText, activeTab === "friends" && styles.activeTabText]}>
+            Bạn bè ({friends.length})
+          </Text>
+        </TouchableOpacity>
+        <TouchableOpacity
+          style={[styles.tab, activeTab === "requests" && styles.activeTab]}
+          onPress={() => setActiveTab("requests")}>
+          <Text style={[styles.tabText, activeTab === "requests" && styles.activeTabText]}>
+            Lời mời ({friendRequests.length})
+          </Text>
+        </TouchableOpacity>
+      </View>
+
       <FlatList
-        data={activeTab === "friends" ? friends : searchResults}
-        renderItem={activeTab === "friends" ? renderFriend : renderSearchResult}
+        data={activeTab === "friends" ? friends : friendRequests}
+        renderItem={activeTab === "friends" ? renderFriend : renderFriendRequest}
         keyExtractor={(item) => item.uid}
-        contentContainerStyle={styles.listContainer}
+        contentContainerStyle={styles.list}
         refreshControl={
           <RefreshControl refreshing={refreshing} onRefresh={onRefresh} />
         }
-        ListEmptyComponent={() => (
-          <EmptyState
-            icon={activeTab === "friends" ? "people-outline" : "search-outline"}
-            title={activeTab === "friends" ? "Chưa có bạn bè" : "Không tìm thấy kết quả"}
-            description={
-              activeTab === "friends" 
-                ? "Hãy tìm kiếm và kết bạn với mọi người!"
-                : "Thử tìm kiếm với từ khóa khác"
-            }
-          />
-        )}
-        showsVerticalScrollIndicator={false}
+        ListEmptyComponent={
+          <View style={styles.emptyContainer}>
+            <Ionicons name="people-outline" size={64} color="#ccc" />
+            <Text style={styles.emptyText}>
+              {activeTab === "friends" ? "Chưa có bạn bè" : "Không có lời mời"}
+            </Text>
+          </View>
+        }
       />
     </View>
   );
@@ -267,87 +225,133 @@ export default function UnifiedFriendsScreen({ navigation }) {
 const styles = StyleSheet.create({
   container: {
     flex: 1,
+    backgroundColor: '#000',
   },
-  tabBar: {
-    flexDirection: "row",
+  header: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
     paddingHorizontal: 20,
-    paddingVertical: 10,
+    paddingTop: 50,
+    paddingBottom: 16,
+  },
+  headerTitle: {
+    fontSize: 24,
+    fontWeight: 'bold',
+    color: '#fff',
+  },
+  headerButtons: {
+    flexDirection: 'row',
+    gap: 8,
+  },
+  headerButton: {
+    width: 40,
+    height: 40,
+    alignItems: 'center',
+    justifyContent: 'center',
+    borderRadius: 20,
+    backgroundColor: 'rgba(255, 204, 0, 0.1)', // Yellow tint
+  },
+  tabContainer: {
+    flexDirection: 'row',
+    paddingHorizontal: 20,
+    marginBottom: 16,
+    gap: 12,
   },
   tab: {
     flex: 1,
     paddingVertical: 12,
-    paddingHorizontal: 20,
-    borderRadius: 20,
-    alignItems: "center",
-    marginHorizontal: 5,
+    alignItems: 'center',
+    borderRadius: 8,
+    backgroundColor: '#1c1c1e',
   },
   activeTab: {
-    borderRadius: 20,
+    backgroundColor: '#ffcc00', // Yellow accent
   },
   tabText: {
-    fontSize: 16,
-    fontWeight: "600",
+    fontSize: 14,
+    fontWeight: '600',
+    color: '#aaa',
   },
-  searchContainer: {
-    flexDirection: "row",
-    alignItems: "center",
-    marginHorizontal: 20,
-    marginVertical: 10,
-    paddingHorizontal: 15,
-    paddingVertical: 12,
-    borderRadius: 25,
+  activeTabText: {
+    color: '#000',
   },
-  searchInput: {
-    flex: 1,
-    marginLeft: 10,
-    fontSize: 16,
-  },
-  listContainer: {
+  list: {
     paddingHorizontal: 20,
     paddingBottom: 20,
   },
   friendItem: {
-    flexDirection: "row",
-    alignItems: "center",
-    padding: 15,
-    marginVertical: 5,
-    borderRadius: 12,
-    shadowColor: "#000",
-    shadowOffset: { width: 0, height: 2 },
-    shadowOpacity: 0.1,
-    shadowRadius: 4,
-    elevation: 3,
+    flexDirection: 'row',
+    alignItems: 'center',
+    paddingVertical: 12,
+    borderBottomWidth: 1,
+    borderBottomColor: '#333',
   },
   avatar: {
     width: 50,
     height: 50,
     borderRadius: 25,
-    marginRight: 15,
+    backgroundColor: '#333',
   },
   friendInfo: {
     flex: 1,
+    marginLeft: 12,
   },
   friendName: {
     fontSize: 16,
-    fontWeight: "600",
-    marginBottom: 4,
-  },
-  friendEmail: {
-    fontSize: 14,
+    fontWeight: '600',
+    color: '#fff',
     marginBottom: 2,
   },
-  lastSeen: {
+  friendEmail: {
+    fontSize: 13,
+    color: '#aaa',
+  },
+  requestTime: {
     fontSize: 12,
+    color: '#999',
+    marginTop: 2,
   },
   friendActions: {
-    flexDirection: "row",
+    flexDirection: 'row',
+    gap: 8,
   },
   actionButton: {
-    padding: 8,
-    marginLeft: 5,
+    width: 36,
+    height: 36,
+    borderRadius: 18,
+    backgroundColor: '#1c1c1e',
+    alignItems: 'center',
+    justifyContent: 'center',
   },
-  addButton: {
-    padding: 10,
-    borderRadius: 20,
+  requestActions: {
+    flexDirection: 'row',
+    gap: 8,
+  },
+  acceptButton: {
+    width: 36,
+    height: 36,
+    borderRadius: 18,
+    backgroundColor: '#34c759',
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  declineButton: {
+    width: 36,
+    height: 36,
+    borderRadius: 18,
+    backgroundColor: '#ff3b30',
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  emptyContainer: {
+    alignItems: 'center',
+    justifyContent: 'center',
+    paddingVertical: 60,
+  },
+  emptyText: {
+    fontSize: 16,
+    color: '#999',
+    marginTop: 16,
   },
 });

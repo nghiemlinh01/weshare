@@ -1,51 +1,145 @@
-import React, { useEffect, useState } from "react";
-import { View, Text, Image, ScrollView, TouchableOpacity, StyleSheet, useWindowDimensions } from "react-native";
-import { getAllPhotos } from "../services/cloudinaryPhotoService";
+import React, { useEffect, useState, useContext } from "react";
+import { 
+  View,
+  Text,
+  FlatList, 
+  Image, 
+  TouchableOpacity, 
+  StyleSheet, 
+  RefreshControl, 
+  Dimensions
+} from "react-native";
+import { Ionicons } from "@expo/vector-icons";
+import { getFriendAlbum } from "../services/userAlbumService";
+import { AuthContext } from "../context/AuthContext";
+
+const { width } = Dimensions.get('window');
+const ITEM_SIZE = (width - 48) / 3;
 
 export default function FriendAlbumScreen({ route, navigation }) {
   const { friend } = route.params || {};
+  const { user } = useContext(AuthContext);
   const [photos, setPhotos] = useState([]);
-  const { width } = useWindowDimensions();
-  const column = width >= 720 ? 3 : width >= 480 ? 2 : 2;
-  const itemSize = Math.floor((width - 24 - (column - 1) * 8) / column);
+  const [refreshing, setRefreshing] = useState(false);
 
   useEffect(() => {
-    navigation.setOptions({ title: friend?.email ? `Album • ${friend.email}` : "Album bạn" });
-  }, [friend]);
+    loadFriendAlbum();
+  }, [friend?.uid]);
 
-  useEffect(() => {
-    (async () => {
-      if (friend?.id) {
-        const data = await getAllPhotos(friend.id);
-        setPhotos(data);
-      }
-    })();
-  }, [friend?.id]);
-
-  const openDetail = (photo) => {
-    navigation.navigate("Timeline", { screen: "Detail", params: { photo } });
+  const loadFriendAlbum = async () => {
+    if (!friend?.uid || !user?.uid) return;
+    try {
+      const album = await getFriendAlbum(user.uid, friend.uid);
+      setPhotos(album.photos || []);
+    } catch (error) {
+      console.error("Error loading friend album:", error);
+    }
   };
 
+  const onRefresh = async () => {
+    setRefreshing(true);
+    await loadFriendAlbum();
+    setRefreshing(false);
+  };
+
+  const renderPhoto = ({ item }) => (
+    <TouchableOpacity
+      style={styles.photoItem}
+      onPress={() => navigation.navigate('OtherPhotoDetail', { photo: item })}>
+      <Image 
+        source={{ uri: item.cloudinaryUrl }} 
+        style={styles.photoImage}
+        resizeMode="cover"
+      />
+    </TouchableOpacity>
+  );
+
   return (
-    <ScrollView contentContainerStyle={{ padding: 12 }}>
-      <View style={[styles.grid, { gap: 8 }]}>
-        {photos.map((p) => (
-          <TouchableOpacity key={p.id} onPress={() => openDetail(p)}>
-            <Image source={{ uri: p.uri }} style={{ width: itemSize, height: itemSize, borderRadius: 10 }} />
-          </TouchableOpacity>
-        ))}
+    <View style={styles.container}>
+      <View style={styles.header}>
+        <TouchableOpacity onPress={() => navigation.goBack()}>
+          <Ionicons name="arrow-back" size={24} color="#000" />
+        </TouchableOpacity>
+        <Text style={styles.headerTitle}>{friend?.displayName || friend?.email}</Text>
+        <View style={{ width: 24 }} />
       </View>
-      {photos.length === 0 && (
-        <View style={styles.empty}>
-          <Text style={styles.emptyText}>Chưa có ảnh nào</Text>
-        </View>
-      )}
-    </ScrollView>
+
+      <View style={styles.countContainer}>
+        <Text style={styles.countText}>{photos.length} ảnh</Text>
+      </View>
+
+      <FlatList
+        data={photos}
+        renderItem={renderPhoto}
+        keyExtractor={(item) => item.id}
+        numColumns={3}
+        contentContainerStyle={styles.grid}
+        showsVerticalScrollIndicator={false}
+        refreshControl={
+          <RefreshControl refreshing={refreshing} onRefresh={onRefresh} />
+        }
+        ListEmptyComponent={
+          <View style={styles.emptyContainer}>
+            <Ionicons name="images-outline" size={64} color="#ccc" />
+            <Text style={styles.emptyText}>Chưa có ảnh</Text>
+          </View>
+        }
+      />
+    </View>
   );
 }
 
 const styles = StyleSheet.create({
-  grid: { flexDirection: "row", flexWrap: "wrap" },
-  empty: { padding: 32, alignItems: "center" },
-  emptyText: { color: "#666" },
+  container: {
+    flex: 1,
+    backgroundColor: '#fff',
+  },
+  header: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    paddingHorizontal: 20,
+    paddingTop: 50,
+    paddingBottom: 16,
+  },
+  headerTitle: {
+    fontSize: 18,
+    fontWeight: 'bold',
+    color: '#000',
+  },
+  countContainer: {
+    paddingHorizontal: 20,
+    paddingVertical: 12,
+  },
+  countText: {
+    fontSize: 14,
+    color: '#666',
+    fontWeight: '500',
+  },
+  grid: {
+    paddingHorizontal: 16,
+    paddingBottom: 100,
+  },
+  photoItem: {
+    width: ITEM_SIZE,
+    height: ITEM_SIZE,
+    margin: 2,
+    borderRadius: 8,
+    overflow: 'hidden',
+    backgroundColor: '#f0f0f0',
+  },
+  photoImage: {
+    width: '100%',
+    height: '100%',
+  },
+  emptyContainer: {
+    alignItems: 'center',
+    justifyContent: 'center',
+    paddingVertical: 60,
+  },
+  emptyText: {
+    fontSize: 16,
+    color: '#999',
+    marginTop: 16,
+  },
 });
